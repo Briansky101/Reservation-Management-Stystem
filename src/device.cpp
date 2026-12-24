@@ -129,3 +129,30 @@ void queryByStatus(DataStore& ds) {
 void queryByBorrower(DataStore& ds) {
     queryWithInput(ds, 6, "请输入借用人工号：");
 }
+
+void queryMenu(DataStore& ds) {
+    string choice;
+    while (true) {
+        cout << "\n设备查询\n"
+             << "1.全部设备  2.设备编号  3.名称关键字\n"
+             << "4.设备类别  5.设备状态  6.借用人工号  0.返回\n"
+             << "请选择：";
+        // 整行读取，避免把 12 或 1abc 当作选项 1。
+        if (!getline(cin, choice)) return;
+        choice = cleanInput(choice);
+        if (choice.size() != 1 || choice[0] < '0' || choice[0] > '6') {
+            cout << "请输入 0 到 6 的菜单编号。\n";
+            continue;
+        }
+        switch (choice[0]) {
+            case '0': return;
+            case '1': queryAll(ds); break;
+            case '2': queryById(ds); break;
+            case '3': queryByName(ds); break;
+            case '4': queryByCategory(ds); break;
+            case '5': queryByStatus(ds); break;
+            case '6': queryByBorrower(ds); break;
+        }
+        if (!cin) return;
+    }
+}
