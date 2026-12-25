@@ -1,0 +1,75 @@
+#include "common.h"
+#include <iostream>
+#include <string>
+#include <sstream>
+using namespace std;
+
+// 读一整行，保留设备型号中间的空格。输入结束时取消本次操作。
+static bool readField(const string& prompt, string& value, int limit, bool allowEmpty = false) {
+    string line;
+    while (true) {
+        cout << prompt;
+        if (!getline(cin, line)) return false;
+        size_t first = line.find_first_not_of(" \t\r");
+        if (first == string::npos) line.clear();
+        else line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+
+        // UTF-8 的后续字节不单独计数。
+        int length = 0;
+        for (size_t i = 0; i < line.size(); i++) {
+            unsigned char ch = line[i];
+            if (ch < 128 || ch >= 192) length++;
+        }
+        if (line.empty() && !allowEmpty) cout << "不能为空，请重新输入。\n";
+        else if (line.find('|') != string::npos) cout << "不能含有分隔符 |。\n";
+        else if (length > limit) cout << "最多输入 " << limit << " 个字符。\n";
+        else {
+            value = line;
+            return true;
+        }
+    }
+}
+
+static bool readPrice(double& price) {
+    string s;
+    while (readField("价格：", s, 30)) {
+        size_t dot = s.find('.');
+        bool valid = s.find_first_not_of("0123456789.") == string::npos;
+        if (dot != string::npos) {
+            if (dot == 0 || dot + 1 == s.size() || s.size() - dot - 1 > 2)
+                valid = false;
+            if (s.find('.', dot + 1) != string::npos) valid = false;
+        }
+        double amount;
+        istringstream input(s);
+        if (valid && (input >> amount) && amount <= 999999) {
+            price = amount;
+            return true;
+        }
+        cout << "价格必须在 0 到 999999 之间，最多两位小数。\n";
+    }
+    return false;
+}
+
+void addDevice(DataStore& ds) {
+    Device item = {};
+    if (!readField("设备编号：", item.id, 20)) return;
+    if (deviceIdExists(ds, item.id)) {
+        cout << "设备编号 " << item.id << " 已存在，添加失败。\n";
+        return;
+    }
+    if (!readField("名称：", item.name, 30)) return;
+    if (!readField("类别：", item.category, 20)) return;
+    if (!readField("型号：", item.model, 40)) return;
+    if (!readPrice(item.price)) return;
+    if (!readField("存放位置：", item.location, 30)) return;
+    if (!readField("备注（可空）：", item.remark, 60, true)) return;
+
+    // 全部录入成功后才加入链表。
+    item.status = IDLE;
+    item.borrowCount = 0;
+    item.next = nullptr;
+    appendDevice(ds, new Device(item));
+    ds.dirty = true;
+    cout << "添加成功：" << item.id << '\n';
+}
