@@ -23,3 +23,20 @@ g++ -std=c++11 -Wall -Wextra -Itests/support tests/support/device_list_reference
 这条命令验证独立参考实现。课程要求的手写 D-01～D-04 接入后，用正式源文件替换 `tests/support/device_list_reference.cpp` 再运行同一组断言。不要同时链接两份定义。
 
 `tests/support/common.h` 只包含独立测试所需的结构和声明。组长提供正式头文件后，将两条命令中的 `-Itests/support` 改为 `-Isrc`，确保测试与源码使用同一套定义。独立测试不覆盖主菜单、文件加载与保存。
+
+## 新增、删除与修改
+
+```powershell
+g++ -std=c++11 -Wall -Wextra -Itests/support src/device_edit.cpp tests/support/device_list_reference.cpp tests/device_edit_test.cpp -o ../device_edit_test.exe
+../device_edit_test.exe
+```
+
+菜单 2、3、4 的入口分别是 `addDevice`、`deleteDevice`、`modifyDevice`，在 `src/device_edit.cpp` 中定义。主程序需在调用前读完整行。查询和编辑测试共用 `tests/device_sample.h` 的 13 台设备，删除测试使用副本。
+
+| 范围 | 检查内容 |
+| --- | --- |
+| TC-020～024 | 合法新增到表尾、重号、空名称、负价、非数字、错误后重输 |
+| TC-025～032 | 删除中间、头、尾节点，拒绝非闲置设备和活动借用，取消后保持原数据 |
+| TC-033～039 | 字段修改、清空备注、价格精度、状态互转、借出和预留保护 |
+
+**联调边界**：当前使用独立的链表参考实现（含 D-14）。TC-026 从已归还且无候补的状态开始。测试中的 `findActiveRecord` 只检查模拟记录，`removeWaitByDevice` 只记录设备编号。接入 A、C 模块时应使用正式头文件、记录结构和函数，移除测试替代定义，按[测试审查](../docs/tests/device-review.md)复测归还、候补、保存重载。
