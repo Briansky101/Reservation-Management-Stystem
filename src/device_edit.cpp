@@ -73,3 +73,40 @@ void addDevice(DataStore& ds) {
     ds.dirty = true;
     cout << "添加成功：" << item.id << '\n';
 }
+
+static Device* chooseDevice(DataStore& ds) {
+    string id;
+    if (!readField("设备编号：", id, 20)) return nullptr;
+    Device* p = findDevice(ds, id);
+    if (p == nullptr) cout << "未找到编号为 " << id << " 的设备。\n";
+    return p;
+}
+
+void deleteDevice(DataStore& ds) {
+    Device* p = chooseDevice(ds);
+    if (p == nullptr) return;
+    if (p->status != IDLE) {
+        cout << "仅闲置设备可删除。\n";
+        return;
+    }
+    // 即使台账显示闲置，也不能误删有活动记录的设备。
+    if (findActiveRecord(ds, p->id) != nullptr) {
+        cout << "该设备仍有借用中记录，不能删除。\n";
+        return;
+    }
+    cout << p->id << " | " << p->name << " | " << p->location << '\n';
+    string answer;
+    cout << "确认删除？(y/n)：";
+    if (!getline(cin, answer) || (answer != "y" && answer != "Y")) {
+        cout << "已取消删除。\n";
+        return;
+    }
+    string id = p->id;  // 删除后不能再使用 p
+    if (!removeDevice(ds, id)) {
+        cout << "删除失败。\n";
+        return;
+    }
+    removeWaitByDevice(ds, id);
+    ds.dirty = true;
+    cout << "删除成功：" << id << '\n';
+}
