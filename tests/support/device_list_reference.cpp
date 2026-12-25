@@ -42,3 +42,18 @@ void appendDevice(DataStore& ds, Device* node) {
     }
     tail->next = node;
 }
+
+// 只处理节点连接和释放。设备状态、借用记录、删除确认由菜单检查。
+bool removeDevice(DataStore& ds, const string& id) {
+    Device* p = findDevice(ds, id);
+    if (p == nullptr) return false;
+    if (p == ds.devices) {
+        ds.devices = p->next;
+    } else {
+        Device* prev = findDevicePrev(ds, id);
+        prev->next = p->next;
+    }
+    delete p;
+    ds.dirty = true;
+    return true;
+}
