@@ -1,0 +1,38 @@
+#ifndef DEVICE_TEST_COMMON_H
+#define DEVICE_TEST_COMMON_H
+
+// 仅供设备模块独立测试。组长提供 src/common.h 后，编译时去掉 -Itests/support。
+#include <string>
+
+enum DeviceStatus { IDLE = 0, BORROWED = 1, MAINTENANCE = 2, RESERVED = 3 };
+
+struct Device {
+    std::string id, name, category, model;
+    double price;
+    std::string location;
+    int status;
+    std::string borrowerId, borrowerName, borrowDate, dueDate;
+    int borrowCount;
+    std::string remark;
+    Device* next;
+};
+
+struct DataStore {
+    Device* devices;
+    bool dirty;
+};
+
+Device* findDevice(DataStore& ds, const std::string& id);
+Device* findDevicePrev(DataStore& ds, const std::string& id);
+bool deviceIdExists(DataStore& ds, const std::string& id);
+void appendDevice(DataStore& ds, Device* node);
+
+void queryMenu(DataStore& ds);
+void queryAll(DataStore& ds);
+void queryById(DataStore& ds);
+void queryByName(DataStore& ds);
+void queryByCategory(DataStore& ds);
+void queryByStatus(DataStore& ds);
+void queryByBorrower(DataStore& ds);
+
+#endif
