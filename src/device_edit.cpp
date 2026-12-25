@@ -1,5 +1,6 @@
 #include "common.h"
 #include <iostream>
+#include <iomanip>
 #include <string>
 #include <sstream>
 using namespace std;
@@ -109,4 +110,68 @@ void deleteDevice(DataStore& ds) {
     removeWaitByDevice(ds, id);
     ds.dirty = true;
     cout << "删除成功：" << id << '\n';
+}
+
+void modifyDevice(DataStore& ds) {
+    Device* p = chooseDevice(ds);
+    if (p == nullptr) return;
+    cout << p->id << " | " << p->name << " | " << p->location << '\n';
+    cout << "1名称 2类别 3型号 4价格 5位置 6备注 7状态 0取消\n";
+    string choice;
+    if (!readField("请选择：", choice, 1)) return;
+    bool ok = false;
+    switch (choice[0]) {
+        case '0':
+            cout << "已取消修改。\n";
+            return;
+        case '1': ok = readField("新名称：", p->name, 30); break;
+        case '2': ok = readField("新类别：", p->category, 20); break;
+        case '3': ok = readField("新型号：", p->model, 40); break;
+        case '4': ok = readPrice(p->price); break;
+        case '5': ok = readField("新位置：", p->location, 30); break;
+        case '6': ok = readField("新备注（回车清空）：", p->remark, 60, true); break;
+        case '7': {
+            if (p->status != IDLE && p->status != MAINTENANCE) {
+                cout << "当前状态不允许手工修改状态。\n";
+                return;
+            }
+            string option;
+            if (!readField("1闲置 2维护 0取消：", option, 1)) return;
+            if (option == "0") {
+                cout << "已取消修改。\n";
+                return;
+            }
+            // 选项 1 表示闲置，不能直接保存为状态码 1（借出）。
+            int target;
+            if (option == "1") target = IDLE;
+            else if (option == "2") target = MAINTENANCE;
+            else {
+                cout << "状态选项无效。\n";
+                return;
+            }
+            if (target == p->status) {
+                cout << "状态未发生变化。\n";
+                return;
+            }
+            p->status = target;
+            ok = true;
+            break;
+        }
+        default:
+            cout << "选项无效。\n";
+            return;
+    }
+    if (ok) {
+        ds.dirty = true;
+        ostringstream price;
+        price << fixed << setprecision(2) << p->price;
+        string state = "未知";
+        if (p->status == IDLE) state = "闲置";
+        if (p->status == MAINTENANCE) state = "维护";
+        if (p->status == BORROWED) state = "借出";
+        if (p->status == RESERVED) state = "已预留";
+        cout << "修改成功：" << p->id << " | " << p->name << " | "
+             << p->category << " | " << p->model << " | " << price.str()
+             << " | " << p->location << " | " << state << " | " << p->remark << '\n';
+    }
 }
