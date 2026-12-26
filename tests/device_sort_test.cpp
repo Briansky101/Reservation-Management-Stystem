@@ -1,7 +1,29 @@
 #include "device_sample.h"
 #include <cassert>
+#include <iomanip>
 #include <iostream>
 using namespace std;
+
+// 只核对样例的统计基线，不调用或替代统计菜单。
+static void checkTotals(const DataStore& ds, const string& step) {
+    int total = 0, times = 0;
+    int states[4] = {};
+    double value = 0;
+    for (const Device* p = ds.devices; p; p = p->next) {
+        total++;
+        assert(total <= 13 && p->status >= 0 && p->status <= 3);
+        states[p->status]++;
+        value += p->price;
+        times += p->borrowCount;
+    }
+    assert(total == 13 && value == 86205.00 && times == 59);
+    assert(states[IDLE] == 6 && states[BORROWED] == 5);
+    assert(states[MAINTENANCE] == 1 && states[RESERVED] == 1);
+    cout << step << "  " << total << " 台  "
+         << states[0] << "/" << states[1] << "/" << states[2] << "/" << states[3]
+         << "  " << fixed << setprecision(2) << value << " 元  " << times
+         << " 次  表头 " << ds.devices->id << '\n';
+}
 
 // 对照排序前的样例逐项检查，防止借用人、日期或备注留在原节点。
 static void checkFields(const Device& a, const Device& b) {
@@ -55,6 +77,7 @@ static void checkSort() {
         if (i < 12) nodes[i].next = &nodes[i + 1];
     }
     ds.devices = nodes;
+    checkTotals(ds, "排序前");
 
     // 先按价格打乱原顺序，再测编号，避免原始数据掩盖错误。
     const int price[] = {11,4,12,6,3,2,1,7,13,8,9,10,5};
@@ -66,16 +89,22 @@ static void checkSort() {
     sortDevices(ds, 4, true);
     assert(ds.dirty);
     checkOrder(ds, nodes, price);
+    checkTotals(ds, "按价格");
     sortDevices(ds, 1, true);
     checkOrder(ds, nodes, id);
+    checkTotals(ds, "按编号");
     sortDevices(ds, 5, false);
     checkOrder(ds, nodes, count);
+    checkTotals(ds, "按次数");
     sortDevices(ds, 2, true);
     checkOrder(ds, nodes, name);
+    checkTotals(ds, "按名称");
     sortDevices(ds, 3, true);
     checkOrder(ds, nodes, category);
+    checkTotals(ds, "按类别");
     sortDevices(ds, 6, true);
     checkOrder(ds, nodes, state);
+    checkTotals(ds, "按状态");
 
     ds.dirty = false;
     sortDevices(ds, 7, true);

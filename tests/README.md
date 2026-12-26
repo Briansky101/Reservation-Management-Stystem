@@ -2,6 +2,8 @@
 
 在仓库根目录用 C++11 编译。四个测试各自包含 `main`，分开运行。输出程序放在仓库外。
 
+在已配置 g++ 的 PowerShell 中运行 `.\tests\run_device_tests.ps1` 可依次编译和执行四组检查，失败时会停在对应测试。脚本优先使用 `src/common.h`，缺失时使用 `tests/support/common.h`。测试程序位于临时目录，运行结束后清理。详见[第 5 天回归记录](../docs/tests/device-day5.md)。
+
 ## 查询菜单
 
 ```powershell

@@ -1,4 +1,5 @@
-#include "common.h"
+// 与测试程序使用同一份 -I 指定的头文件，避免本目录的简化结构覆盖正式定义。
+#include <common.h>
 using namespace std;
 
 // D-01 至 D-04 的独立测试参考实现，供对照边界行为，不能与正式实现同时链接。

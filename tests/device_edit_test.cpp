@@ -40,12 +40,16 @@ static int countDevices(DataStore& ds) {
     return n;
 }
 
-static void reset(DataStore& ds) {
+static void clearTestDevices(DataStore& ds) {
     while (ds.devices) {
         Device* old = ds.devices;
         ds.devices = old->next;
         delete old;
     }
+}
+
+static void reset(DataStore& ds) {
+    clearTestDevices(ds);
     for (int i = 0; i < 13; i++) appendDevice(ds, new Device(sample[i]));
     ds.dirty = false;
     clearedId.clear();
@@ -210,10 +214,24 @@ int main() {
     assert(p->category == "信号设备" && p->model == "M 01" && p->location == "A102");
     run(ds, 3, "EQ002\nn\n");
     assert(ds.dirty);
-    while (ds.devices) {
-        Device* old = ds.devices;
-        ds.devices = old->next;
-        delete old;
-    }
+    // 零价格与中文字符长度边界
+    run(ds, 4, "EQ002\n4\n0\n");
+    assert(p->price == 0);
+    string limitName;
+    for (int i = 0; i < 30; i++) limitName += "仪";
+    string output = run(ds, 4, "EQ002\n1\n" + limitName + "器\n" + limitName + "\n");
+    assert(output.find("最多输入 30") != string::npos);
+    assert(p->name == limitName);
+    // 删除唯一节点后，能重新录入第一台设备。
+    clearTestDevices(ds);
+    run(ds, 2, "EQ014\n便携仪表\n电子测量\nM1\n0\nA101\n\n");
+    assert(ds.devices && ds.devices->id == "EQ014" && ds.devices->next == nullptr);
+    run(ds, 3, "EQ014\ny\n");
+    assert(ds.devices == nullptr);
+    assert(run(ds, 1, "1\n0\n").find("当前没有设备数据") != string::npos);
+    assert(run(ds, 3, "EQ014\n").find("未找到") != string::npos);
+    run(ds, 2, "EQ015\n测试仪\n电子测量\nM2\n10\nA102\n\n");
+    assert(ds.devices && ds.devices->id == "EQ015" && ds.devices->next == nullptr);
+    clearTestDevices(ds);
     cout << "TC-020 to TC-039 and device menus 1-5 OK\n";
 }
