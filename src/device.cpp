@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <utility>
 using namespace std;
 
 // 只去掉首尾的空白，保留名称中间的空格。
@@ -155,4 +156,48 @@ void queryMenu(DataStore& ds) {
         }
         if (!cin) return;
     }
+}
+
+// 只比较所选字段。相等时由排序函数按设备编号决定先后。
+int compareDevices(const Device* a, const Device* b, int field) {
+    switch (field) {
+        case 1:
+            if (a->id == b->id) return 0;
+            return a->id < b->id ? -1 : 1;
+        case 2:
+            if (a->name == b->name) return 0;
+            return a->name < b->name ? -1 : 1;
+        case 3:
+            if (a->category == b->category) return 0;
+            return a->category < b->category ? -1 : 1;
+        case 4:
+            if (a->price == b->price) return 0;
+            return a->price < b->price ? -1 : 1;
+        case 5:
+            if (a->borrowCount == b->borrowCount) return 0;
+            return a->borrowCount < b->borrowCount ? -1 : 1;
+        case 6:
+            if (a->status == b->status) return 0;
+            return a->status < b->status ? -1 : 1;
+        default:
+            return 0;
+    }
+}
+
+// 一台设备的资料一起移动，两个节点的 next 都留在原处。
+void swapDeviceData(Device* a, Device* b) {
+    if (a == b) return;
+    swap(a->id, b->id);
+    swap(a->name, b->name);
+    swap(a->category, b->category);
+    swap(a->model, b->model);
+    swap(a->price, b->price);
+    swap(a->location, b->location);
+    swap(a->status, b->status);
+    swap(a->borrowerId, b->borrowerId);
+    swap(a->borrowerName, b->borrowerName);
+    swap(a->borrowDate, b->borrowDate);
+    swap(a->dueDate, b->dueDate);
+    swap(a->borrowCount, b->borrowCount);
+    swap(a->remark, b->remark);
 }

@@ -55,4 +55,7 @@ void queryByCategory(DataStore& ds);
 void queryByStatus(DataStore& ds);
 void queryByBorrower(DataStore& ds);
 
+int compareDevices(const Device* a, const Device* b, int field);
+void swapDeviceData(Device* a, Device* b);
+
 #endif
