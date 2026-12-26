@@ -66,7 +66,7 @@ static bool matchesDevice(const Device* p, int choice, const string& key) {
     }
 }
 
-static void showMatches(const DataStore& ds, int choice, string key) {
+static void showMatches(const DataStore& ds, int choice, string key, bool sorted = false) {
     if (ds.devices == nullptr) {
         cout << "当前没有设备数据。\n";
         return;
@@ -84,7 +84,10 @@ static void showMatches(const DataStore& ds, int choice, string key) {
         }
     }
     if (count == 0) cout << "未找到符合条件的设备。\n";
-    else cout << "共 " << count << " 台设备。\n";
+    else {
+        if (sorted) cout << "排序完成，";
+        cout << "共 " << count << " 台设备。\n";
+    }
 }
 
 void queryAll(DataStore& ds) {
@@ -220,4 +223,30 @@ void sortDevices(DataStore& ds, int field, bool ascending) {
         if (best != p) swapDeviceData(p, best);
     }
     ds.dirty = true;
+}
+
+void sortMenu(DataStore& ds) {
+    if (ds.devices == nullptr) {
+        cout << "当前没有设备数据。\n";
+        return;
+    }
+    string choice;
+    while (true) {
+        cout << "\n设备排序\n"
+             << "1.编号升序  2.名称升序  3.类别升序\n"
+             << "4.价格升序  5.借用次数降序  6.状态升序  0.返回\n"
+             << "请选择：";
+        if (!getline(cin, choice)) return;
+        choice = cleanInput(choice);
+        if (choice == "0") return;
+        if (choice.size() != 1 || choice[0] < '1' || choice[0] > '6') {
+            cout << "请输入 0 到 6 的菜单编号。\n";
+            continue;
+        }
+        int field = choice[0] - '0';
+        sortDevices(ds, field, field != 5);
+        showMatches(ds, 1, "", true);
+        cout << "按回车继续排序，输入 0 返回主菜单：";
+        if (!getline(cin, choice) || cleanInput(choice) == "0") return;
+    }
 }

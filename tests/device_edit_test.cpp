@@ -21,9 +21,11 @@ static string run(DataStore& ds, int menu, const string& keys) {
     ostringstream output;
     streambuf* oldIn = cin.rdbuf(input.rdbuf());
     streambuf* oldOut = cout.rdbuf(output.rdbuf());
+    if (menu == 1) queryMenu(ds);
     if (menu == 2) addDevice(ds);
     if (menu == 3) deleteDevice(ds);
     if (menu == 4) modifyDevice(ds);
+    if (menu == 5) sortMenu(ds);
     cin.rdbuf(oldIn);
     cout.rdbuf(oldOut);
     return output.str();
@@ -49,8 +51,36 @@ static void reset(DataStore& ds) {
     clearedId.clear();
 }
 
+static void checkDeviceMenus(DataStore& ds) {
+    assert(run(ds, 5, "1\n").find("当前没有设备数据") != string::npos);
+    reset(ds);
+    string output = run(ds, 5, "abc\n12\n7\n0\n");
+    assert(output.find("请输入 0 到 6") != string::npos);
+    assert(!ds.dirty && ds.devices->id == "EQ001");
+    output = run(ds, 5, " 4 \n\n5\n\n0\n");
+    assert(output.find("排序完成，共 13 台设备。") != string::npos);
+    assert(output.find("EQ011") < output.find("EQ005"));
+    assert(ds.dirty && ds.devices->id == "EQ001");
+    assert(ds.devices->next->id == "EQ013");
+
+    // 连续新增、修改、排序、查询、删除。排序后按编号重新定位目标。
+    run(ds, 2, "EQ014\n测试仪\n电子测量\nT1\n8000\nA101\n\n");
+    run(ds, 4, "EQ014\n4\n12.50\n");
+    output = run(ds, 5, "4\n0\n");
+    assert(output.find("排序完成，共 14 台设备。") != string::npos);
+    assert(ds.devices->id == "EQ014");
+    output = run(ds, 1, "2\nEQ014\n0\n");
+    assert(output.find("EQ014 | 测试仪") != string::npos);
+    assert(output.find("12.50") != string::npos);
+    run(ds, 3, "EQ014\ny\n");
+    assert(ds.devices->id == "EQ011" && countDevices(ds) == 13);
+    assert(clearedId == "EQ014");
+    assert(run(ds, 1, "2\nEQ014\n0\n").find("未找到") != string::npos);
+}
+
 int main() {
     DataStore ds = {};
+    checkDeviceMenus(ds);
     reset(ds);
     // TC-020 至 TC-024
     run(ds, 2, "EQ014\n频谱分析仪\n电子测量\nTektronix RSA306\n9800\nA304\n\n");
@@ -129,5 +159,5 @@ int main() {
         ds.devices = old->next;
         delete old;
     }
-    cout << "TC-020 to TC-039 module checks OK\n";
+    cout << "TC-020 to TC-039 and device menus 1-5 OK\n";
 }
