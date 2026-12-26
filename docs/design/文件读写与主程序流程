@@ -1,0 +1,260 @@
+1. 目标与范围
+------------------------------------------------------------
+说明数据文件的加载/保存实现、备份与失败处理、主程序启动/菜单/退出流程、模块文件组织与编译方式。它是 M2 阶段“单链表 + 文件加载与保存 + 主循环”的设计依据；字段格式见《数据文件格式》，业务规则见功能说明与业务流程设计。
+
+2. 模块文件组织与编译
+------------------------------------------------------------
+common.h：枚举、常量、四个结点结构、DataStore、全部函数声明；主责 A。
+utils.cpp：控制台初始化、输入校验、日期换算、字符串切分、表格输出；主要函数 initConsole、readInt、readLine、confirm、splitLine、dateToDays、addDays、diffDays、containsIgnoreCase；主责 A。
+fileio.cpp：加载/保存/备份、行解析与写回；主要函数 initStore、freeStore、loadData、saveData、backupFile、parse*Line、write*；主责 A。
+device.cpp：设备查询、增删改、排序；主要函数 queryMenu、addDevice、deleteDevice、modifyDevice、sortMenu、findDevice、findDevicePrev；主责 B。
+borrow.cpp：申请、归还、候补、信用、记录；主要函数 applyDevice、returnDevice、joinWaitlist、assignReserved、expireReservations、recordMenu、waitlistMenu、creditMenu；主责 C。
+stats.cpp：五个统计视图；主要函数 statsMenu、statsOverview、statsByCategory、statsBorrowRank、statsRecords、statsUsers；主责 D。
+main.cpp：入口、启动加载、菜单分派、退出；主要函数 main、loadInitialData、mainMenu、showMenu、saveCurrentData、reloadData、exitProgram；主责 A。
+
+所有 .cpp 只包含 common.h 与自身头文件；公共函数在 common.h 声明，避免循环包含。
+
+编译命令（工作目录为仓库根目录）：
+g++ -std=c++11 -Wall -Wextra -o lab_equip src/main.cpp src/utils.cpp src/fileio.cpp src/device.cpp src/borrow.cpp src/stats.cpp
+
+或：
+g++ -std=c++11 -Wall -Wextra -o lab_equip src/*.cpp
+
+Windows 下也可用 -static 生成独立可执行文件；提交前用 -Wall -Wextra 检查警告。源文件统一 UTF-8。若使用 VS Code，可在 .vscode/tasks.json 固定上述命令。
+
+3. 启动与加载流程
+------------------------------------------------------------
+3.1 控制台初始化
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+void initConsole() {
+#ifdef _WIN32
+    SetConsoleOutputCP(65001);   // 控制台输出 UTF-8
+    SetConsoleCP(65001);         // 控制台输入 UTF-8
+#endif
+    std::cout << "============================================================\n";
+    std::cout << "        实验室设备预约管理系统  V1.0\n";
+    std::cout << "============================================================\n";
+}
+
+程序首先设置控制台输入/输出编码，确保中文提示与数据文件一致；Linux/macOS 下 initConsole() 只输出欢迎信息，不调用 Windows API。
+
+3.2 启动时的文件选择
+
+loadInitialData 负责启动时的交互：
+（1）提示“请输入数据文件路径（直接回车使用 lab_equipment_data.txt）：”，用 readLine 读取整行；为空则使用默认路径。
+（2）调用 loadData；成功则打印数量并继续；失败则打印失败原因与三项选择：1 重新输入路径；2 以空数据启动；0 退出程序。
+（3）选择 1 回到路径输入；选择 2 保证仓库已初始化且四张链表为空（initStore），继续进入主菜单；选择 0 释放资源并返回 0。
+（4）加载成功后立即调用 expireReservations 处理超时预留；若以空数据启动则无需处理。
+
+3.3 loadData 的实现要点
+
+bool loadData(DataStore& ds, const std::string& path, std::string& msg) {
+    std::ifstream in(path.c_str());
+    if (!in.is_open()) { msg = "无法打开文件 " + path; return false; }
+
+    DataStore tmp;                       // 临时仓库，失败时整体丢弃
+    std::string line, section;
+    int lineNo = 0, valid = 0, skipped = 0;
+    bool firstLine = true;
+    while (std::getline(in, line)) {
+        ++lineNo;
+        if (firstLine) { stripBom(line); firstLine = false; }
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        line = trim(line);
+        if (line.empty() || line[0] == '#') continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = line.substr(1, line.size() - 2);
+            continue;
+        }
+        bool ok = false;
+        if (section == "META")         ok = parseMetaLine(line, tmp);
+        else if (section == "USERS")   ok = parseUserLine(line, tmp);
+        else if (section == "DEVICES") ok = parseDeviceLine(line, tmp);
+        else if (section == "RECORDS") ok = parseRecordLine(line, tmp);
+        else if (section == "WAITLIST") ok = parseWaitLine(line, tmp);
+        if (ok) ++valid; else { ++skipped; msg += "第 " + std::to_string(lineNo) + " 行解析失败，已跳过；"; }
+    }
+    if (valid == 0) { freeStore(tmp); msg = "文件中没有有效记录"; return false; }
+
+    tmp.recordSeq = std::max(tmp.recordSeq, maxRecordSeq(tmp.records));
+    validateWaitRefs(tmp, msg);          // 删除引用缺失的候补，追加告警
+    freeStore(ds);                       // 全部成功后才替换旧数据
+    ds = tmp;
+    ds.dataFile = path;
+    ds.dirty = false;
+    msg += "加载完成：设备 " + std::to_string(countDevices(ds.devices)) + " 台";
+    return true;
+}
+
+实现要点：
+（1）事务性：所有记录先进入 tmp；只有 valid>0 且候补引用清理完成后才 freeStore(ds); ds=tmp;；任何早期失败都 freeStore(tmp) 后返回，旧数据不受影响。
+（2）BOM/CRLF：第一行去除 BOM；每行去除尾部 \r；整行 trim；字段再逐个 trim。
+（3）区块切换：遇到 [SECTION] 只更新当前 section；未知 section 的行会被忽略并告警；[META] 使用 key=value 解析，其余使用 | 分隔。
+（4）重复主键：parse*Line 在把结点接入链表前，先查重（设备/用户/记录编号、候补联合键）；重复则 delete 当前临时结点并返回 false，由主循环告警。
+（5）记录序号：加载完记录后取 RECORD_SEQ 与记录最大序号的较大值；maxRecordSeq 对非 R+数字格式忽略。
+（6）空文件/全部坏行：valid==0 视为失败（或启动时按空数据启动由用户选择），不让“空仓库”伪装成加载成功；若用户选 2，则显式 initStore。
+（7）状态字段校验：解析时检查字段数、枚举范围、日期合法、数值范围、状态与日期/借用人字段的基本组合；不满足的行跳过并告警。
+
+3.4 重新加载
+
+主菜单 13 调用 reloadData：若 dirty 为真先确认丢弃修改；输入路径后调用 loadData。成功则旧仓库已被替换、dataFile 更新、dirty=false，并再次处理预留超时；失败则保留旧仓库与 dirty 状态，提示“重新加载失败：…，当前数据保持不变。”。
+
+4. 保存流程
+------------------------------------------------------------
+保存由 saveData 完成，覆盖前先备份。为了兼容 Windows 文件占用/只读，保存前先关闭所有读取流；目标文件存在时用二进制复制方式生成 .bak，再以截断模式打开目标文件写入。
+
+bool saveData(DataStore& ds, const std::string& path, std::string& msg) {
+    if (path.empty()) { msg = "保存路径为空"; return false; }
+    if (fileExists(path)) backupFile(path);       // 覆盖前备份为 path.bak
+
+    std::ofstream out(path.c_str(), std::ios::out | std::ios::trunc);
+    if (!out.is_open()) { msg = "无法写入 " + path; return false; }
+
+    out << "# 实验室设备预约管理系统 数据文件\n";
+    out << "# LAB-EQUIP-DATA v1.0\n";
+    out << "[META]\nVERSION=1.0\nRECORD_SEQ=" << ds.recordSeq << "\n\n";
+    writeUsers(out, ds.users);
+    writeDevices(out, ds.devices);
+    writeRecords(out, ds.records);
+    writeWaitlist(out, ds.waitlist);
+    out.flush();
+    bool ok = out.good();
+    out.close();
+    if (!ok || out.fail()) { msg = "写入失败，请检查磁盘空间与权限"; return false; }
+    ds.dataFile = path;
+    ds.dirty = false;
+    msg = "保存成功：" + path;
+    return true;
+}
+
+实现要点：
+（1）备份时机：先备份再截断写入，避免写失败时连旧文件也没有；.bak 只保留最近一次。
+（2）写入顺序：固定输出 META → USERS → DEVICES → RECORDS → WAITLIST；空链表也输出区块标题。
+（3）失败判定：out.is_open() 失败、flush 后 !out.good()、close 后 out.fail() 任一成立即返回 false；不修改 dataFile 与 dirty。
+（4）成功处理：更新 ds.dataFile、ds.dirty=false、msg；主菜单 12 打印成功与备份路径。
+（5）路径：允许相对/绝对路径；若用户输入空行则使用 ds.dataFile；若父目录不存在，ofstream 打开失败并提示。
+（6）保存失败后的退出：exitProgram 提示是否仍退出；用户选择否则回到主菜单，保留数据以便另存。
+
+为什么不用“直接写回原文件”：直接截断写入在磁盘满或程序中断时可能留下半个文件。本设计先备份 .bak，即使目标文件损坏，也能把 .bak 改名为数据文件恢复上次内容；这是课程设计规模下最易实现、可解释的恢复策略。
+
+5. 记录序号与版本
+------------------------------------------------------------
+RECORD_SEQ 表示“已分配的最大序号”。加载时读取 META 并扫描记录编号 R%04d 的数字部分，取较大值；nextRecordId 先 ++recordSeq 再格式化为 R+4 位数字。保存时写回 ds.recordSeq。这样即使 META 丢失、被手工改小或数据由旧版本文件加载，也不会生成重复编号。版本字段 VERSION=1.0 当前仅作记录；后续扩展字段时应提升版本并保留对 1.0 的读取兼容。
+
+6. 主程序流程
+------------------------------------------------------------
+主流程：
+开始 → 初始化控制台与空仓库 → 提示输入文件路径 → loadData 加载到临时仓库 → 判断是否成功：
+  失败：显示原因，选择 1 重新输入、2 空数据启动、0 退出；
+  成功：处理预留超时 expireReservations → 显示主菜单 → 读取 0~13 → 输入合法？
+    否：提示重新输入；
+    是：按编号分派到功能函数 → 是否选择 0 退出？
+      否：暂停，按回车返回主菜单；
+      是：dirty 为真？提示保存 → 释放四张链表 → 结束。
+
+6.1 main 函数职责
+调用 initConsole() 与 initStore(ds)；调用 loadInitialData(ds) 完成启动加载。
+调用 mainMenu(ds) 进入主循环；返回后调用 freeStore(ds)，输出结束语并返回 0。
+不在 main 中写业务规则；不在业务函数中调用 exit()。
+
+6.2 mainMenu 循环
+
+void mainMenu(DataStore& ds) {
+    while (true) {
+        expireReservations(ds);          // 统一处理预留超时（可能产生提示）
+        showMenu();
+        int choice = readInt("请输入功能编号（0-13）：", 0, 13);
+        switch (choice) {
+            case 1:  queryMenu(ds);            break;
+            case 2:  addDevice(ds);            break;
+            case 3:  deleteDevice(ds);         break;
+            case 4:  modifyDevice(ds);         break;
+            case 5:  sortMenu(ds);             break;
+            case 6:  statsMenu(ds);            break;
+            case 7:  applyDevice(ds);          break;
+            case 8:  returnDevice(ds);         break;
+            case 9:  recordMenu(ds);           break;
+            case 10: waitlistMenu(ds);         break;
+            case 11: creditMenu(ds);           break;
+            case 12: saveCurrentData(ds);      break;
+            case 13: reloadData(ds);           break;
+            case 0:  if (exitProgram(ds)) return; break;
+            default: break;
+        }
+        pauseConsole("按回车键返回主菜单...");
+    }
+}
+
+expireReservations 放在每次循环开头：这样无论用户在哪个功能返回主菜单，超时预留都会在下一次菜单显示前处理，且不会重复处理（处理后的状态不再是 3）。子菜单内部不重复调用超时处理；若测试要求在子菜单内立即反映，可在主菜单返回前统一处理，效果一致。
+
+6.3 退出流程
+
+bool exitProgram(DataStore& ds) {
+    if (ds.dirty) {
+        if (confirm("是否保存修改后退出？(y/n)：")) {
+            if (!saveCurrentData(ds)) {
+                if (!confirm("保存失败，是否仍要退出？(y/n)：")) return false;
+            }
+        }
+    }
+    freeStore(ds);
+    std::cout << "感谢使用，系统已退出。\n";
+    return true;
+}
+
+若用户选择“保存”且 saveCurrentData 成功，继续释放退出；若保存失败且用户选择“仍要退出”，则不保存退出；若选择不退出，exitProgram 返回 false，mainMenu 继续循环。未修改（dirty=false）时不询问，直接退出。
+
+7. 菜单分派与暂停
+------------------------------------------------------------
+（1）showMenu 只负责输出主菜单文本，不读取输入；readInt 负责读取并校验 0—13。
+（2）每个 case 调用一个业务入口函数；业务函数内部自行处理子菜单与循环，返回后主循环统一 pauseConsole。
+（3）若业务函数因用户取消（如删除确认 n）快速返回，仍暂停一次，保证用户看清提示；批量测试时可用输入重定向脚本，但需注意暂停回车。
+（4）退出选择 0 时不再次暂停；exitProgram 已输出结束语。
+（5）输入字母/越界由 readInt 原地重输，不会进入 switch 的 default；default 仅作为兜底。
+
+测试注意：若用重定向批量测试，pauseConsole 会读取一行回车；可在测试脚本中为每次操作补一个空行，或临时在测试构建中把 pauseConsole 设为空操作（不要提交该改动）。
+
+8. 函数清单（文件与主控）
+------------------------------------------------------------
+initConsole()：设置 UTF-8 控制台并输出系统名称/版本；无返回；主责 A。
+initStore(DataStore&)：四张链表置空、序号 0、路径默认、dirty=false；无返回；主责 A。
+freeStore(DataStore&)：释放四张链表并置空头指针；无返回；主责 A。
+loadData(DataStore&, path, msg)：事务式加载，成功替换仓库；返回 bool，msg 结果；主责 A。
+saveData(DataStore&, path, msg)：备份后写回五区块；返回 bool，msg 结果；主责 A。
+backupFile(path)：复制现有文件为 path.bak；无返回（失败写告警）；主责 A。
+parseUserLine / parseDeviceLine / parseRecordLine / parseWaitLine：单行解析、校验、查重并追加到临时仓库；返回 bool；主责 A。
+writeUsers / writeDevices / writeRecords / writeWaitlist：按字段顺序写出区块；无返回；主责 A。
+loadInitialData(DataStore&)：启动路径输入、失败重试/空数据/退出；无返回；主责 A。
+saveCurrentData(DataStore&)：提示路径并调用 saveData；返回 bool；主责 A。
+reloadData(DataStore&)：确认后重新加载，失败保留旧数据；无返回；主责 A。
+showMenu()：输出主菜单；无返回；主责 D。
+mainMenu(DataStore&)：主循环：超时处理、菜单、分派、暂停；无返回；主责 A。
+exitProgram(DataStore&)：退出前保存确认、失败再确认、释放；返回 bool 是否退出；主责 A。
+main()：入口与收尾；返回 int；主责 A。
+
+9. 测试要点
+------------------------------------------------------------
+FM-01 启动默认加载：直接回车 → 加载 13/8/17/7，进入主菜单。
+FM-02 启动失败重试：输入不存在路径 → 选 1 → 输入正确路径 → 重新加载成功。
+FM-03 空数据启动：输入不存在路径 → 选 2 → 四张空链表，主菜单可用；查询/统计显示无数据。
+FM-04 启动失败退出：输入不存在路径 → 选 0 → 释放并正常结束，返回 0。
+FM-05 保存往返：添加 EQ014 → 保存 → 退出 → 重新加载 → EQ014 存在；总数 14；记录序号正确。
+FM-06 备份生成：修改已有文件后保存 → 出现 .bak 且内容为保存前版本。
+FM-07 保存失败：只读目录/不存在盘符 → 提示失败；dirty 保持；退出时再次确认。
+FM-08 重新加载：修改后选 13 → y → 样例路径 → 修改丢弃，恢复样例；dirty=false。
+FM-09 重新加载失败：选 13 → 不存在文件 → 提示失败，旧数据仍在。
+FM-10 退出三种路径：无修改退出；修改后保存退出；修改后不保存退出 → 行为与提示符合 6.3 节。
+FM-11 菜单循环：连续执行 1→2→3→…→0 → 每次返回主菜单；不崩溃；不残留输入缓冲。
+FM-12 编码：中文路径、中文名称、带空格名称 → 显示与保存正常；加载后无乱码。
+
+10. M2 验收
+------------------------------------------------------------
+FM-A1 编译：g++ -std=c++11 -Wall -Wextra 无错误、无警告（或仅第三方头文件警告）。
+FM-A2 加载：样例加载数量 13/8/17/7；坏行/空文件/缺失文件均不崩溃。
+FM-A3 保存：保存成功生成 .bak；重启加载数据一致；失败保留内存。
+FM-A4 主循环：14 个菜单编号均可进入/返回；非法输入重输；退出各路径正确。
+FM-A5 内存：退出与重新加载无崩溃；结点释放完整。
