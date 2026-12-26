@@ -201,3 +201,23 @@ void swapDeviceData(Device* a, Device* b) {
     swap(a->borrowCount, b->borrowCount);
     swap(a->remark, b->remark);
 }
+
+void sortDevices(DataStore& ds, int field, bool ascending) {
+    if (ds.devices == nullptr || field < 1 || field > 6) return;
+
+    // 每轮从还没有排好的节点中选出下一台设备。
+    for (Device* p = ds.devices; p->next != nullptr; p = p->next) {
+        Device* best = p;
+        for (Device* q = p->next; q != nullptr; q = q->next) {
+            int cmp = compareDevices(q, best, field);
+            if (cmp == 0) {
+                // 即使借用次数按降序排，并列时仍然让小编号在前。
+                if (q->id < best->id) best = q;
+            } else if ((ascending && cmp < 0) || (!ascending && cmp > 0)) {
+                best = q;
+            }
+        }
+        if (best != p) swapDeviceData(p, best);
+    }
+    ds.dirty = true;
+}

@@ -57,5 +57,6 @@ void queryByBorrower(DataStore& ds);
 
 int compareDevices(const Device* a, const Device* b, int field);
 void swapDeviceData(Device* a, Device* b);
+void sortDevices(DataStore& ds, int field, bool ascending);
 
 #endif
