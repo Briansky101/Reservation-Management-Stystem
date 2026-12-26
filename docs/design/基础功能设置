@@ -1,0 +1,286 @@
+1. 范围与目标
+------------------------------------------------------------
+描述设备管理模块六个基础功能的设计：查询（全部/编号/名称/类别/状态/借用人工号）、添加、删除、修改、排序（编号/名称/类别/价格/借用次数/状态），以及统一的设备表输出规范。
+
+目标是在手写单链表上实现正确、健壮、可测试的增删改查排序，所有操作遵循功能说明的规则与提示语；申请、归还、候补与统计分别见业务设计与后续文档。
+
+2. 查询功能设计
+------------------------------------------------------------
+2.1 子菜单与查询条件
+
+子菜单：1 全部设备；2 按编号；3 按名称；4 按类别；5 按状态；6 按借用人工号；0 返回主菜单。
+
+查询条件：
+全部：遍历输出全部结点；样例 13 台设备。
+编号：输入编号后精确匹配（trim 后比较）；样例 EQ001 → 1 台。
+名称：输入关键字后部分匹配，ASCII 不区分大小写；样例“示波器” → EQ001、EQ008。
+类别：输入关键字后部分匹配，ASCII 不区分大小写；样例“电子测量” → 5 台。
+状态：输入 0—3，枚举精确匹配；样例 3 → EQ008。
+借用人工号：输入工号后精确匹配；样例 U2023003 → EQ005。
+
+2.2 处理流程
+
+// 查询子菜单（伪代码）
+void queryMenu(DataStore& ds) {
+    while (true) {
+        int op = readInt("1全部 2编号 3名称 4类别 5状态 6借用人工号 0返回：", 0, 6);
+        if (op == 0) return;
+        if (op == 1) queryAll(ds);
+        else if (op == 2) queryById(ds);
+        else if (op == 3) queryByName(ds);      // 部分匹配
+        else if (op == 4) queryByCategory(ds);  // 部分匹配
+        else if (op == 5) queryByStatus(ds);
+        else queryByBorrower(ds);
+        pauseConsole("按回车键继续查询...");
+    }
+}
+
+// 名称部分匹配示例：遍历 + 计数
+void queryByName(DataStore& ds) {
+    std::string key = readLine("请输入设备名称关键字：");
+    key = trim(key);
+    if (key.empty()) { std::cout << "关键字不能为空。\n"; return; }
+    int count = 0;
+    for (Device* p = ds.devices; p != NULL; p = p->next) {
+        if (containsIgnoreCase(p->name, key)) { printDeviceRow(p); ++count; }
+    }
+    if (count == 0) std::cout << "未找到符合条件的设备。\n";
+}
+
+处理要点：
+（1）每个查询函数先校验关键字（名称/类别非空）；空关键字不执行查询，提示“关键字不能为空。”。
+（2）遍历时用 count 统计匹配数；每匹配一台调用 printDeviceRow；循环结束后 count==0 输出“未找到符合条件的设备。”。空链表统一输出“当前没有设备数据。”。
+（3）查询只读，不置 dirty、不修改顺序、不改变任何字段。
+（4）名称/类别部分匹配使用 containsIgnoreCase：对 ASCII 字符转小写后比较，中文按 UTF-8 字节子串匹配；不做拼音首字母匹配（不在课程范围）。
+（5）借出设备显示借用人姓名；已预留设备显示预留人；日期列对状态 1 显示应还日期，对状态 3 显示“预留截止”日期；状态 0/2 显示“-”。
+
+2.3 设备表输出规范
+
+表列：编号、名称、类别、状态、借用人、应还/取件截止、存放位置、累计次数、价格。
+编号：原样，左对齐，宽 6。
+名称：截断/补齐至 12 个显示宽度（中文按 2 计）。
+类别：宽 8。
+状态：闲置/借出/维护/已预留。
+借用人：姓名；无则“-”。
+应还/截止：YYYY-MM-DD；无则“-”；已预留显示“截止:”。
+位置：宽 10。
+次数：累计借用次数，右对齐。
+价格：两位小数，右对齐。
+
+建议控制台窗口宽度不小于 120 列；若显示宽度不足，Windows 控制台会换行，不影响数据正确性，但排版不美观。详细单台信息（含型号与备注）由 printDevice(const Device*) 输出，用于添加/删除/修改/申请/归还的结果展示。
+
+3. 添加设备
+------------------------------------------------------------
+3.1 输入与校验
+
+设备编号：非空、≤20、不含 |、全局唯一；非法提示“不能为空，请重新输入：”；重复提示“添加失败：设备编号 EQ001 已存在。”。
+名称：非空、≤30、不含 |；提示“不能为空，请重新输入：”。
+类别：非空、≤20、不含 |；同名称。
+型号：非空、≤40、不含 |；同名称。
+价格：0—999999，最多两位小数，解析为 double；提示“价格必须在 0~999999 之间，请重新输入：”。
+存放位置：非空、≤30、不含 |；提示“不能为空，请重新输入：”。
+备注：可为空，≤60，不含 |；提示“备注长度不能超过 60，请重新输入：”。
+
+3.2 实现要点
+
+void addDevice(DataStore& ds) {
+    std::string id = readNonEmpty("请输入设备编号：", 20);
+    if (deviceIdExists(ds, id)) {
+        std::cout << "添加失败：设备编号 " << id << " 已存在。\n";
+        return;
+    }
+    Device* node = new Device();              // 创建后立即初始化
+    node->id = id;
+    node->name = readNonEmpty("请输入设备名称：", 30);
+    node->category = readNonEmpty("请输入设备类别：", 20);
+    node->model = readNonEmpty("请输入设备型号：", 40);
+    node->price = readDouble("请输入设备价格（0~999999）：", 0.0, 999999.0);
+    node->location = readNonEmpty("请输入存放位置：", 30);
+    node->status = IDLE;
+    node->borrowerId = node->borrowerName = "";
+    node->borrowDate = node->dueDate = "";
+    node->borrowCount = 0;
+    node->remark = readLine("请输入备注（可为空）：");   // 去除首尾空白并检查长度
+    appendDevice(ds, node);
+    ds.dirty = true;
+    std::cout << "添加成功：设备 " << id << " 已加入链表尾部。\n";
+}
+
+要点：
+（1）先创建临时局部变量/结点并完整填写字段，最后一步才 appendDevice；任何校验失败都不接入链表，避免“半成品结点”。
+（2）新设备初始状态固定为闲置(0)、借用次数 0、借用人/日期字段为空；不支持在添加时直接设为借出或维护（维护通过修改功能切换）。
+（3）编号查重必须在录入其他字段前完成，减少用户无效输入；若用户想取消，可完成录入后不保存或重新加载。
+（4）追加在表尾，保证查询全部与文件顺序符合录入顺序；成功后置 dirty=true。
+
+4. 删除设备
+------------------------------------------------------------
+4.1 删除前置条件与流程
+
+（1）按编号查找目标；未找到提示“未找到编号为 EQxxx 的设备。”。
+（2）仅当 status==IDLE 允许删除；借出/维护/已预留均拒绝，提示当前状态。
+（3）防御性检查：若存在该设备的借用中记录（数据异常），拒绝删除并提示。
+（4）展示设备摘要，二次确认；取消则“已取消删除。”；确认后摘链、释放、清理该设备候补（正常应为空），置 dirty=true。
+（5）历史借用记录不删除，记录中保留设备名称快照。
+
+void deleteDevice(DataStore& ds) {
+    std::string id = readLine("请输入要删除的设备编号：");
+    Device* target = findDevice(ds, id);
+    if (target == NULL) { std::cout << "未找到编号为 " << id << " 的设备。\n"; return; }
+    if (target->status != IDLE) {
+        std::cout << "删除失败：设备当前状态为“" << statusText(target->status)
+                  << "”，仅“闲置”设备允许删除。\n";
+        return;
+    }
+    if (findActiveRecord(ds, id) != NULL) {   // 防御性检查：数据异常时拒绝
+        std::cout << "删除失败：该设备存在借用中记录。\n";
+        return;
+    }
+    printDevice(target);
+    if (!confirm("确认删除该设备？(y/n)：")) { std::cout << "已取消删除。\n"; return; }
+    removeDevice(ds, id);                      // 内部处理头/中/尾并 delete
+    removeWaitByDevice(ds, id);                // 清理异常残留候补
+    std::cout << "删除成功：设备 " << id << " 已从链表中移除。\n";
+}
+
+4.2 头/中/尾三情形
+
+删头：目标 == ds.devices；保存 next；释放旧头；ds.devices = next；验证删 EQ001 后遍历从 EQ002 开始，计数 12。
+删中：前驱 prev 存在且目标 next 非空；prev->next = cur->next；释放 cur；验证删 EQ004 后 EQ003 直接连到 EQ005。
+删尾：目标 next == NULL；prev->next = NULL；释放 cur；验证删 EQ013 后尾结点 next 为空，遍历计数 12。
+删唯一：目标既是头又是尾；ds.devices = NULL；释放 cur；验证查询全部提示“当前没有设备数据。”。
+未找到：find 返回 NULL；不修改数据；提示未找到，总数不变。
+
+注意：findDevicePrev 在未找到时也返回 NULL，因此不能仅凭“返回 NULL”判断头结点；必须先 findDevice 确认存在，再删除。此点是调试记录 DBG-01 的背景。
+
+5. 修改设备信息
+------------------------------------------------------------
+5.1 可修改字段
+
+1 名称：非空、≤30、不含 |；任意状态可改。
+2 类别：非空、≤20、不含 |；任意状态可改。
+3 型号：非空、≤40、不含 |；任意状态可改。
+4 价格：0—999999；任意状态可改。
+5 存放位置：非空、≤30、不含 |；任意状态可改。
+6 备注：可为空、≤60、不含 |；任意状态可改。
+7 状态：目标 0 或 2；仅当前状态 0/2；借出(1)/预留(3) 禁止。
+8 编号：不可修改。
+
+5.2 实现流程
+
+按编号查找；显示当前设备信息；输出子菜单并读取 0—7；按选项读取新值、校验、更新字段；成功后提示并显示修改后的设备信息，返回主菜单。一次只修改一项。状态修改单独处理：
+
+// 修改状态分支
+if (cur->status != IDLE && cur->status != MAINTENANCE) {
+    std::cout << "修改失败：当前状态为“" << statusText(cur->status)
+              << "”，不允许手工修改状态。\n";
+} else {
+    int target = readInt("0取消，1设为闲置，2设为维护：", 0, 2);
+    if (target == 0) { std::cout << "已取消状态修改。\n"; }
+    else if (target == cur->status) { std::cout << "状态未发生变化。\n"; }
+    else { cur->status = target; ds.dirty = true;
+           std::cout << "修改成功：设备 " << cur->id << " 的状态已更新为" << statusText(target) << "。\n"; }
+}
+
+要点：
+（1）状态修改用“0 取消、1 闲置、2 维护”三个选项避免歧义；当前状态为借出(1)或已预留(3)时直接拒绝，不允许通过修改功能绕过归还/预留流程。
+（2）借出/预留设备可以修改名称、价格等台账信息（不影响借用关系），但状态字段被锁定，防止绕过归还流程把设备改为闲置。
+（3）修改备注允许清空；修改价格/名称后，借用记录中的设备名称快照不回填，保持历史真实性。
+（4）取消（输入 0）不修改任何字段，也不置 dirty。
+
+6. 排序设备
+------------------------------------------------------------
+6.1 排序字段与方向
+
+1 设备编号：升序，字符串字典序；样例 EQ001…EQ013。
+2 设备名称：升序，字符串字典序（UTF-8 字节序）。
+3 类别：升序，字符串字典序。
+4 价格：升序，double 数值；样例首 EQ011(268.00)，末 EQ005(32800.00)。
+5 借用次数：降序，int 数值；样例前五 EQ001、EQ013、EQ005、EQ011、EQ002。
+6 状态：升序，0<1<2<3；闲置→借出→维护→已预留。
+
+6.2 选择排序算法
+
+// 选择排序：每轮选最小/最大结点，仅交换数据域，next 保持不变
+void sortDevices(DataStore& ds, int field, bool ascending) {
+    if (ds.devices == NULL) return;
+    for (Device* p = ds.devices; p->next != NULL; p = p->next) {
+        Device* best = p;
+        for (Device* q = p->next; q != NULL; q = q->next) {
+            int cmp = compareDevices(q, best, field);   // 只比较 field
+            bool better;
+            if (cmp != 0) better = ascending ? (cmp < 0) : (cmp > 0);
+            else better = (q->id < best->id);           // 同值按编号升序
+            if (better) best = q;
+        }
+        if (best != p) swapDeviceData(p, best);
+    }
+    ds.dirty = true;
+}
+
+void swapDeviceData(Device* a, Device* b) {
+    std::swap(a->id, b->id);
+    std::swap(a->name, b->name);
+    std::swap(a->category, b->category);
+    std::swap(a->model, b->model);
+    std::swap(a->price, b->price);
+    std::swap(a->location, b->location);
+    std::swap(a->status, b->status);
+    std::swap(a->borrowerId, b->borrowerId);
+    std::swap(a->borrowerName, b->borrowerName);
+    std::swap(a->borrowDate, b->borrowDate);
+    std::swap(a->dueDate, b->dueDate);
+    std::swap(a->borrowCount, b->borrowCount);
+    std::swap(a->remark, b->remark);
+    // 注意：不交换 next！
+}
+
+算法说明：外层指针 p 指向尚未排定的第一个结点；内层 q 从 p->next 起遍历，选出字段最优的结点 best；若 best != p，交换两结点的数据域（不含 next）。每轮结束后 p 及之前的结点已排定。循环直到 p->next 为空。
+
+要点：
+（1）为什么不交换 next：交换指针需要同步处理前驱与后继，头/尾边界多，容易断链或成环；交换数据域保持链表结构不变，逻辑简单，node 地址稳定。
+（2）相同字段值：按设备编号升序作为第二关键字，使结果确定；即使排序前顺序不同，同一排序请求得到相同输出。
+（3）稳定性：选择排序本身不稳定，但本系统用编号作为唯一第二关键字，实际输出唯一，无需额外稳定化。
+（4）复杂度：比较 O(n²)，交换 O(n) 次（每次交换 13 个字段）；n≤1000 时可接受；空间 O(1)。
+（5）数据完整性：排序前后检查遍历计数等于 n、设备编号集合不变；排序后置 dirty=true（持久化新顺序）。
+
+7. 函数清单（设备管理）
+------------------------------------------------------------
+findDevice / findDevicePrev：按编号查找结点/前驱；返回 Device*；主责 B。
+deviceIdExists：判断编号是否已存在；返回 bool；主责 B。
+appendDevice：表尾追加；void；主责 B。
+queryMenu / queryAll / queryById / queryByName / queryByCategory / queryByStatus / queryByBorrower：查询子菜单与六种查询；void；主责 B。
+addDevice：添加设备；void；主责 B。
+deleteDevice：删除设备；void；主责 B。
+modifyDevice：修改设备；void；主责 B。
+sortMenu：排序子菜单；void；主责 B。
+sortDevices：选择排序；参数 field、ascending；主责 B。
+compareDevices：比较指定字段；返回 int；主责 B。
+swapDeviceData：交换数据域（不含 next）；void；主责 B。
+printDeviceHeader / printDeviceRow / printDevice / printDeviceList：设备表与单台输出；void；主责 B/A。
+
+8. 边界与测试要点
+------------------------------------------------------------
+DB-01 查询全部（样例）：13 台，状态/借用人正确。
+DB-02 按名称部分匹配“示波器”：EQ001、EQ008。
+DB-03 查询无结果：提示“未找到符合条件的设备。”。
+DB-04 添加重复编号 EQ001：拒绝，数量不变。
+DB-05 添加名称为空 / 价格负数 / 价格字母：提示并重输；不生成结点。
+DB-06 添加后查询全部：新设备位于末尾，状态闲置，次数 0。
+DB-07 删除闲置中间/头/尾结点：成功；遍历计数 n-1；无断链。
+DB-08 删除借出/维护/预留设备：拒绝并提示当前状态。
+DB-09 删除取消 n / 未找到 EQ999：不修改；提示。
+DB-10 修改借出设备状态：拒绝；状态不变。
+DB-11 闲置↔维护切换：成功；查询状态更新。
+DB-12 价格排序首尾：首 EQ011，末 EQ005。
+DB-13 次数降序前五：EQ001、EQ013、EQ005、EQ011、EQ002。
+DB-14 排序后计数/编号集合：13 台不变；无重复/丢失。
+DB-15 空链表执行查询/排序/删除：提示无数据或未找到；不崩溃。
+
+9. M2 验收
+------------------------------------------------------------
+MB-01 查询：六种条件结果正确；无结果提示；空数据不崩溃。
+MB-02 添加：合法成功；重复/非法拒绝；表尾插入；初始闲置。
+MB-03 删除：仅闲置可删；头/中/尾正确；取消有效；无重复释放。
+MB-04 修改：字段白名单与状态限制正确；取消不修改。
+MB-05 排序：六种字段顺序正确；同值按编号升序；数量/字段不变。
+MB-06 编译：-Wall -Wextra 无警告；函数签名与 common.h 一致。
