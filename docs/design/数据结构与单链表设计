@@ -1,0 +1,254 @@
+1. 目标与范围
+------------------------------------------------------------
+定义系统核心数据结构、单链表基本操作、表间一致性不变量、状态机与内存管理约定，作为 M2 编码的直接依据。
+
+课程说明明确要求“核心数据组织必须使用单链表；若直接使用 STL 中的链表容器会减分”，因此设备、用户、借用记录、候补全部使用手写单链表；std::string 只作为文本字段，文件流与字符串流用于读写，不用 std::list / std::vector 保存业务数据。
+
+2. 总体数据组织
+------------------------------------------------------------
+系统运行时只维护一个 DataStore 对象，内部保存四张单链表的头指针：
+
+（1）设备链表（devices）：设备台账，查询、增删改、排序与统计的主要对象；每个结点含 13 个数据项与 next 指针。
+
+（2）用户链表（users）：工号、姓名、信用分、黑名单状态与备注；不删除，保证历史记录与信用可追溯。
+
+（3）借用记录链表（records）：只追加、不删除；归还时修改状态、日期、逾期天数、损坏说明与罚金；记录中冗余保存设备名称与姓名快照。
+
+（4）候补链表（waitlist）：物理上一张全局单链表，逻辑上按设备划分 FIFO 队列；同一设备内按文件/入队顺序出队。
+
+实体关系：
+用户 1 ── N 借用记录；设备 1 ── N 借用记录；设备 1 ── N 候补记录；用户 1 ── N 候补记录；设备当前借用人/预留人指向用户。
+
+所有业务函数通过 DataStore& ds 访问数据，不直接依赖全局变量；这样既方便单元测试（可构造独立仓库），也方便重新加载时用临时仓库整体替换。DataStore 的构造函数把四个头指针置空、记录序号置 0、dataFile 置默认路径、dirty 置 false。
+
+3. 枚举与公共常量
+------------------------------------------------------------
+// 设备状态
+enum DeviceStatus { IDLE = 0, BORROWED = 1, MAINTENANCE = 2, RESERVED = 3 };
+
+// 借用记录状态
+enum RecordStatus { USING = 0, RETURNED = 1, RETURNED_OVERDUE = 2,
+                    RETURNED_DAMAGED = 3, RETURNED_OVERDUE_DAMAGED = 4 };
+
+// 用户状态
+enum UserStatus { NORMAL = 0, BLACKLIST = 1 };
+
+// 公共常量（common.h）
+const int CREDIT_MIN = 0;
+const int CREDIT_MAX = 100;
+const int BLACKLIST_LINE = 60;            // 信用分 < 60 进黑名单
+const int LOAN_DAYS_DEFAULT = 7;          // 预留取件/常用借用天数
+const int LOAN_DAYS_MIN = 1;
+const int LOAN_DAYS_MAX = 30;
+const int PICKUP_DAYS = 2;                // 归还后候补预留的取件期限（天）
+const double OVERDUE_FINE_PER_DAY = 2.0;  // 逾期罚金（元/天）
+const double DAMAGE_FINE = 50.0;          // 损坏赔偿（元/次）
+const int NO_SHOW_PENALTY = 5;            // 预留超时未取件扣分
+const int ONTIME_BONUS = 1;               // 按时无损归还加分
+const int OVERDUE_PENALTY_PER_DAY = 2;    // 逾期每天扣分
+const int DAMAGE_PENALTY = 10;            // 损坏扣分
+
+枚举说明：
+DeviceStatus：0 闲置、1 借出、2 维护、3 已预留。
+RecordStatus：0 借用中、1 正常归还、2 逾期归还、3 损坏归还、4 逾期且损坏归还。
+UserStatus：0 正常、1 黑名单。
+
+4. 结点结构定义
+------------------------------------------------------------
+结点结构定义在 common.h；文件读写函数负责字段映射，但类型与语义必须与文件格式一致。
+
+// 设备结点
+struct Device {
+    std::string id;                 // 设备编号（唯一）
+    std::string name;               // 设备名称
+    std::string category;           // 类别
+    std::string model;              // 型号
+    double price;                   // 价格（元）
+    std::string location;           // 存放位置
+    int status;                     // 0闲置 1借出 2维护 3已预留
+    std::string borrowerId;         // 当前借用人/预留人工号
+    std::string borrowerName;       // 当前借用人/预留人姓名
+    std::string borrowDate;         // 借出日期（状态3时为空）
+    std::string dueDate;            // 状态1：应还日期；状态3：取件截止日
+    int borrowCount;                // 累计借用次数
+    std::string remark;             // 备注
+    Device* next;                   // 后继指针
+};
+
+// 用户结点
+struct User {
+    std::string id;                 // 工号（唯一）
+    std::string name;               // 姓名
+    int credit;                     // 信用分 0~100
+    int status;                     // 0正常 1黑名单
+    std::string remark;             // 备注
+    User* next;
+};
+
+// 借用记录结点
+struct BorrowRecord {
+    std::string recordId;           // 记录编号 R0001...
+    std::string deviceId;           // 设备编号
+    std::string deviceName;         // 设备名称快照
+    std::string userId;             // 工号
+    std::string userName;           // 姓名快照
+    std::string borrowDate;         // 借出日期
+    std::string dueDate;            // 应还日期
+    std::string returnDate;         // 归还日期（借用中为空）
+    int status;                     // 0~4，见 RecordStatus
+    int overdueDays;                // 归还时的逾期天数
+    std::string damageDesc;         // 损坏说明（无损坏为空）
+    double fine;                    // 罚金
+    BorrowRecord* next;
+};
+
+// 候补结点
+struct WaitNode {
+    std::string deviceId;           // 设备编号
+    std::string userId;             // 工号
+    std::string userName;           // 姓名快照
+    std::string requestDate;        // 申请日期
+    WaitNode* next;
+};
+
+// 数据仓库
+struct DataStore {
+    Device* devices;                // 设备链表头
+    User* users;                    // 用户链表头
+    BorrowRecord* records;          // 借用记录链表头
+    WaitNode* waitlist;             // 候补链表头
+    int recordSeq;                  // 已分配的最大记录序号
+    std::string dataFile;           // 当前数据文件路径
+    bool dirty;                     // 自上次加载/保存后是否修改
+    DataStore() : devices(NULL), users(NULL), records(NULL), waitlist(NULL),
+                  recordSeq(0), dataFile("lab_equipment_data.txt"), dirty(false) {}
+};
+
+结构说明：
+Device：13 个数据项，id 唯一；状态 3 时 dueDate 表示取件截止日，borrowDate 为空。
+User：5 个数据项，id 唯一；credit 与 status 联动，但加载时以显式 status 为准。
+BorrowRecord：12 个数据项，recordId 唯一；只追加，归还只改字段不删除；设备名称快照。
+WaitNode：4 个数据项，deviceId + userId 联合唯一；全局链表，按 deviceId 过滤实现每设备 FIFO。
+DataStore：四个头指针、记录序号、当前路径、脏标记。
+
+5. 单链表基本操作
+------------------------------------------------------------
+5.1 追加与查找
+追加统一在表尾进行，保证录入顺序与文件顺序一致；查找返回第一个匹配结点，未找到返回 NULL。删除前必须先查找，避免把“未找到”和“找到头结点（前驱为 NULL）”混为一谈。
+
+5.2 删除的头、中、尾三种情形
+删除是最容易出现“断链/丢头/重复释放”的操作。实现时严格分三种情况：待删结点为头结点时更新 ds.devices；为中间或尾结点时让前驱的 next 跨过 cur；最后只 delete 一次。
+
+// 表尾追加（头指针不变；空表时成为第一个结点）
+void appendDevice(DataStore& ds, Device* node) {
+    node->next = NULL;
+    if (ds.devices == NULL) { ds.devices = node; return; }
+    Device* p = ds.devices;
+    while (p->next != NULL) p = p->next;
+    p->next = node;
+}
+
+// 查找前驱：供删除中间/尾结点使用；头结点返回 NULL
+Device* findDevicePrev(DataStore& ds, const std::string& id) {
+    Device* prev = NULL;
+    Device* cur = ds.devices;
+    while (cur != NULL && cur->id != id) {
+        prev = cur;
+        cur = cur->next;
+    }
+    return cur == NULL ? NULL : prev;       // 未找到也返回 NULL，调用方需先 findDevice
+}
+
+// 删除：分别处理头、中间、尾三种情形
+bool removeDevice(DataStore& ds, const std::string& id) {
+    Device* cur = ds.devices;
+    Device* prev = NULL;
+    while (cur != NULL && cur->id != id) { prev = cur; cur = cur->next; }
+    if (cur == NULL) return false;
+    if (prev == NULL) ds.devices = cur->next;   // 删头：更新头指针
+    else prev->next = cur->next;                // 删中/尾：前驱跨过 cur
+    delete cur;                                 // 只释放一次
+    ds.dirty = true;
+    return true;
+}
+
+// 释放四张链表：逐个保存 next 后再 delete
+void freeStore(DataStore& ds) {
+    Device* d = ds.devices;
+    while (d != NULL) { Device* nxt = d->next; delete d; d = nxt; }
+    ds.devices = NULL;
+    // users / records / waitlist 同理
+}
+
+关键约定：删除函数通过 DataStore& 修改头指针，不采用“只传 Device* head 并返回新 head”的写法，避免调用方忘记接返回值；所有删除路径都置 dirty=true。
+
+5.3 基本操作复杂度
+按编号查找：从头遍历比较字符串，O(n)，O(1) 空间；用于查询、增删改、申请、归还。
+查找前驱：遍历到 cur->id==id 的前一个结点，O(n)，O(1)；用于删除中间/尾结点。
+表尾追加：遍历到 next==NULL 后接入，O(n)，O(1)；用于添加设备/用户/记录/候补。
+删除：查找 + 摘链 + 释放，O(n)，O(1)；用于删除设备、取消候补、出队。
+按设备出队：从头找第一条 deviceId 匹配的候补，O(n)，O(1)；用于归还自动转预留。
+排序：只交换数据域的 O(n²) 选择排序，O(1)；用于排序设备。
+统计遍历：一次/多次遍历汇总，O(n)（排行 O(N·n)），O(1)。
+释放链表：逐个保存 next 后 delete，O(n)，O(1)；用于重新加载、退出。
+
+6. 表间一致性不变量
+------------------------------------------------------------
+INV-01 设备编号、用户工号、记录编号在各自链表中唯一；候补记录 (deviceId,userId) 联合唯一。
+INV-02 设备 status 只能是 0—3；记录 status 只能是 0—4；用户 status 只能是 0/1。
+INV-03 设备 status=0/2 时，borrowerId、borrowerName、borrowDate、dueDate 必须为空。
+INV-04 设备 status=1 时，borrowerId/borrowerName/borrowDate/dueDate 非空；存在唯一一条 status=0 的借用记录，且其 userId/borrowDate/dueDate 与设备一致。
+INV-05 设备 status=3 时，borrowerId/borrowerName/dueDate 非空、borrowDate 为空；不存在该设备的借用中记录；dueDate 为取件截止日。
+INV-06 借用记录 status=0 时 returnDate 为空、overdueDays=0、damageDesc 为空、fine=0。
+INV-07 借用记录 status=1 时 overdueDays=0、damageDesc 为空、fine=0；status=2 时 overdueDays>0、damageDesc 为空、fine=2×overdueDays；status=3 时 overdueDays=0、damageDesc 非空、fine=50；status=4 时 overdueDays>0、damageDesc 非空、fine=2×overdueDays+50。
+INV-08 候补记录的 deviceId 必须存在于设备链表且设备状态为 1 或 3；userId 必须存在于用户链表。
+INV-09 用户 credit 在 0—100；credit<60 时 status 应为 1，credit≥60 时正常情况下 status=0（管理员显式保留黑名单除外，运行期调整会自动同步）。
+INV-10 recordSeq 不小于任何现有记录编号的序号；新增记录编号=recordSeq+1 并回写。
+INV-11 删除设备不删除历史记录；记录保留 deviceId 与 deviceName 快照，可独立展示。
+INV-12 所有链表头指针在初始化为 NULL；释放后置 NULL；不得重复释放同一结点。
+
+加载阶段不强制“修复”所有不变量：对明显非法的行（字段数、枚举、日期、数值、重复主键）跳过并告警；对设备状态与借用人字段不完整的情况，按闲置处理并告警；候补引用缺失则跳过。运行期业务函数必须在修改前检查前置条件，修改后保持 INV 成立。
+
+7. 状态机
+------------------------------------------------------------
+设备状态流转：
+0 闲置 ──申请成功──→ 1 借出
+1 借出 ──归还且无候补──→ 0 闲置
+1 借出 ──归还且候补非空──→ 3 已预留
+3 已预留 ──预留人按期取件──→ 1 借出
+3 已预留 ──预留超时，有下一合格候补──→ 3 已预留（顺延）
+3 已预留 ──预留超时且无候补 / 取消预留──→ 0 闲置
+0 闲置 ──登记维修──→ 2 维护
+2 维护 ──维修完成──→ 0 闲置
+2 维护 ──申请借用/候补──→ 拒绝
+
+记录状态：由归还时的（是否逾期）×（是否损坏）四种组合决定，分别为状态 1/2/3/4。设备状态与记录状态必须同步更新：借出/取件成功时同时改变设备与新增记录；归还时同时改变设备、记录与用户信用；预留超时只改设备与用户信用，不删除历史记录。
+
+8. 内存管理与生命周期
+------------------------------------------------------------
+（1）分配：所有结点使用 new 在录入/解析时创建；创建后立即初始化全部字段与 next=NULL，再接入链表。
+（2）所有权：DataStore 拥有四张链表的全部结点；任何函数不得返回需要调用方 delete 的内部结点指针；查询返回的 const Device* 只读。
+（3）释放：freeStore 逐个保存 next 后 delete；重新加载时先加载到临时 DataStore，成功后再 freeStore(旧) 并整体赋值，失败则释放临时仓库、保留旧仓库。
+（4）异常路径：解析失败或字段校验失败时，已分配但未接入链表的结点必须 delete，避免泄漏；接入链表的结点由仓库统一释放。
+（5）脏标记：任何修改数据或顺序的操作置 dirty=true；加载/保存成功后置 false；统计与查询只读，不改 dirty。
+（6）退出：main 结束前调用 freeStore；不在业务函数中 exit()，保证资源释放与返回码可控。
+
+9. 函数责任矩阵（核心部分）
+------------------------------------------------------------
+initStore / freeStore：初始化/释放四张链表；主责 A；被 main、loadData、reloadData 调用。
+findDevice / findDevicePrev：按编号查找结点/前驱；主责 B；被 device、borrow、stats 调用。
+appendDevice / appendRecord / appendWait：表尾追加并置 next=NULL；主责 B/C；被 addDevice、applyDevice、joinWaitlist 调用。
+parseUserLine / parseDeviceLine / parseRecordLine / parseWaitLine：单行解析与字段校验；主责 A；被 loadData 调用。
+findUser / findActiveRecord / findWaitNode：按关键字查找用户/记录/候补；主责 C；被 borrow、stats、fileio 调用。
+sortDevices / swapDeviceData：只交换数据域的选择排序；主责 B；被 sortMenu 调用。
+removeDevice / cancelWait / popFirstWait：摘链并释放/取出结点；主责 B/C；被 deleteDevice、waitlistMenu、assignReserved 调用。
+
+10. M2 验收要点
+------------------------------------------------------------
+DS-01 结构定义：common.h 中四个结点结构与 DataStore 与本文档一致；编译无警告。
+DS-02 追加/查找：空表、单结点、多结点均正确；查找不存在返回 NULL。
+DS-03 删除三情形：删头/中/尾后遍历计数正确；无野指针、无重复释放。
+DS-04 释放：退出与重新加载后无内存错误（可用 -fsanitize=address 或人工检查）。
+DS-05 不变量：对样例数据逐条检查 INV-01/02/04/05/08/10 成立。
+DS-06 状态机：构造借出→归还、借出→预留→取件、预留超时路径，状态与字段一致。
+DS-07 脏标记：增删改/排序/申请/归还置 true；查询/统计/保存成功置 false。
