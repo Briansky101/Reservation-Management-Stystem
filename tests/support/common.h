@@ -17,15 +17,35 @@ struct Device {
     Device* next;
 };
 
+// 仅列出删除设备时要检查的记录和候补字段。
+struct BorrowRecord {
+    std::string deviceId;
+    int status;
+    BorrowRecord* next;
+};
+
+struct WaitNode {
+    std::string deviceId;
+    WaitNode* next;
+};
+
 struct DataStore {
     Device* devices;
     bool dirty;
+    BorrowRecord* records;
+    WaitNode* waitlist;
 };
 
 Device* findDevice(DataStore& ds, const std::string& id);
 Device* findDevicePrev(DataStore& ds, const std::string& id);
 bool deviceIdExists(DataStore& ds, const std::string& id);
 void appendDevice(DataStore& ds, Device* node);
+bool removeDevice(DataStore& ds, const std::string& id);
+BorrowRecord* findActiveRecord(DataStore& ds, const std::string& deviceId);
+void removeWaitByDevice(DataStore& ds, const std::string& deviceId);
+void addDevice(DataStore& ds);
+void deleteDevice(DataStore& ds);
+void modifyDevice(DataStore& ds);
 
 void queryMenu(DataStore& ds);
 void queryAll(DataStore& ds);
@@ -34,5 +54,10 @@ void queryByName(DataStore& ds);
 void queryByCategory(DataStore& ds);
 void queryByStatus(DataStore& ds);
 void queryByBorrower(DataStore& ds);
+
+int compareDevices(const Device* a, const Device* b, int field);
+void swapDeviceData(Device* a, Device* b);
+void sortDevices(DataStore& ds, int field, bool ascending);
+void sortMenu(DataStore& ds);
 
 #endif

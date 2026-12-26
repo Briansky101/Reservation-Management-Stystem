@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <utility>
 using namespace std;
 
 // 只去掉首尾的空白，保留名称中间的空格。
@@ -65,7 +66,7 @@ static bool matchesDevice(const Device* p, int choice, const string& key) {
     }
 }
 
-static void showMatches(const DataStore& ds, int choice, string key) {
+static void showMatches(const DataStore& ds, int choice, string key, bool sorted = false) {
     if (ds.devices == nullptr) {
         cout << "当前没有设备数据。\n";
         return;
@@ -83,7 +84,10 @@ static void showMatches(const DataStore& ds, int choice, string key) {
         }
     }
     if (count == 0) cout << "未找到符合条件的设备。\n";
-    else cout << "共 " << count << " 台设备。\n";
+    else {
+        if (sorted) cout << "排序完成，";
+        cout << "共 " << count << " 台设备。\n";
+    }
 }
 
 void queryAll(DataStore& ds) {
@@ -154,5 +158,95 @@ void queryMenu(DataStore& ds) {
             case '6': queryByBorrower(ds); break;
         }
         if (!cin) return;
+    }
+}
+
+// 只比较所选字段。相等时由排序函数按设备编号决定先后。
+int compareDevices(const Device* a, const Device* b, int field) {
+    switch (field) {
+        case 1:
+            if (a->id == b->id) return 0;
+            return a->id < b->id ? -1 : 1;
+        case 2:
+            if (a->name == b->name) return 0;
+            return a->name < b->name ? -1 : 1;
+        case 3:
+            if (a->category == b->category) return 0;
+            return a->category < b->category ? -1 : 1;
+        case 4:
+            if (a->price == b->price) return 0;
+            return a->price < b->price ? -1 : 1;
+        case 5:
+            if (a->borrowCount == b->borrowCount) return 0;
+            return a->borrowCount < b->borrowCount ? -1 : 1;
+        case 6:
+            if (a->status == b->status) return 0;
+            return a->status < b->status ? -1 : 1;
+        default:
+            return 0;
+    }
+}
+
+// 一台设备的资料一起移动，两个节点的 next 都留在原处。
+void swapDeviceData(Device* a, Device* b) {
+    if (a == b) return;
+    swap(a->id, b->id);
+    swap(a->name, b->name);
+    swap(a->category, b->category);
+    swap(a->model, b->model);
+    swap(a->price, b->price);
+    swap(a->location, b->location);
+    swap(a->status, b->status);
+    swap(a->borrowerId, b->borrowerId);
+    swap(a->borrowerName, b->borrowerName);
+    swap(a->borrowDate, b->borrowDate);
+    swap(a->dueDate, b->dueDate);
+    swap(a->borrowCount, b->borrowCount);
+    swap(a->remark, b->remark);
+}
+
+void sortDevices(DataStore& ds, int field, bool ascending) {
+    if (ds.devices == nullptr || field < 1 || field > 6) return;
+
+    // 每轮从还没有排好的节点中选出下一台设备。
+    for (Device* p = ds.devices; p->next != nullptr; p = p->next) {
+        Device* best = p;
+        for (Device* q = p->next; q != nullptr; q = q->next) {
+            int cmp = compareDevices(q, best, field);
+            if (cmp == 0) {
+                // 即使借用次数按降序排，并列时仍然让小编号在前。
+                if (q->id < best->id) best = q;
+            } else if ((ascending && cmp < 0) || (!ascending && cmp > 0)) {
+                best = q;
+            }
+        }
+        if (best != p) swapDeviceData(p, best);
+    }
+    ds.dirty = true;
+}
+
+void sortMenu(DataStore& ds) {
+    if (ds.devices == nullptr) {
+        cout << "当前没有设备数据。\n";
+        return;
+    }
+    string choice;
+    while (true) {
+        cout << "\n设备排序\n"
+             << "1.编号升序  2.名称升序  3.类别升序\n"
+             << "4.价格升序  5.借用次数降序  6.状态升序  0.返回\n"
+             << "请选择：";
+        if (!getline(cin, choice)) return;
+        choice = cleanInput(choice);
+        if (choice == "0") return;
+        if (choice.size() != 1 || choice[0] < '1' || choice[0] > '6') {
+            cout << "请输入 0 到 6 的菜单编号。\n";
+            continue;
+        }
+        int field = choice[0] - '0';
+        sortDevices(ds, field, field != 5);
+        showMatches(ds, 1, "", true);
+        cout << "按回车继续排序，输入 0 返回主菜单：";
+        if (!getline(cin, choice) || cleanInput(choice) == "0") return;
     }
 }
