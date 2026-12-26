@@ -19,13 +19,20 @@ struct Device {
 
 // 仅列出删除设备时要检查的记录和候补字段。
 struct BorrowRecord {
+    std::string recordId;
     std::string deviceId;
+    std::string deviceName, userId, userName;
+    std::string borrowDate, dueDate, returnDate;
     int status;
+    int overdueDays;
+    std::string damageDesc;
+    double fine;
     BorrowRecord* next;
 };
 
 struct WaitNode {
     std::string deviceId;
+    std::string userId, userName, requestDate;
     WaitNode* next;
 };
 

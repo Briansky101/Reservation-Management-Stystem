@@ -51,6 +51,59 @@ static void reset(DataStore& ds) {
     clearedId.clear();
 }
 
+// 直接构造 C 模块完成归还后的数据，验证 B 的删除保护。
+static void checkReservation(DataStore& ds) {
+    reset(ds);
+    BorrowRecord history = {};
+    history.recordId = "R0010";
+    history.deviceId = "EQ001";
+    history.deviceName = "数字示波器";
+    history.userId = "U2023001";
+    history.userName = "张三";
+    history.borrowDate = "2026-12-15";
+    history.dueDate = "2026-12-20";
+    history.returnDate = "2026-12-22";
+    history.status = 2;
+    history.overdueDays = 2;
+    history.fine = 4;
+    ds.records = &history;
+    WaitNode waiting = {};
+    waiting.deviceId = "EQ001";
+    waiting.userId = "U2023005";
+    waiting.userName = "孙七";
+    waiting.requestDate = "2026-12-21";
+    ds.waitlist = &waiting;
+    Device* p = ds.devices;
+    p->status = RESERVED;
+    p->borrowerId = "U2023008";
+    p->borrowerName = "郑十";
+    p->borrowDate.clear();
+    p->dueDate = "2026-12-24";
+    ds.dirty = true;
+    string result = run(ds, 3, "EQ001\ny\n");
+    cout << "EQ001: " << result;
+    assert(result.find("已预留") != string::npos);
+    assert(ds.devices == p && countDevices(ds) == 13);
+    assert(p->status == RESERVED && p->borrowerId == "U2023008");
+    assert(p->dueDate == "2026-12-24" && ds.dirty);
+    assert(ds.waitlist == &waiting && waiting.userId == "U2023005");
+    assert(clearedId.empty() && ds.records == &history);
+
+    // 对照情形：同一笔历史记录，无预留、无排队时允许删除。
+    ds.waitlist = nullptr;
+    p->status = IDLE;
+    p->borrowerId.clear();
+    p->borrowerName.clear();
+    p->dueDate.clear();
+    result = run(ds, 3, "EQ001\ny\n");
+    cout << "EQ001: " << result;
+    assert(ds.devices->id == "EQ002" && countDevices(ds) == 12);
+    assert(clearedId == "EQ001" && ds.records == &history);
+    assert(history.recordId == "R0010" && history.deviceName == "数字示波器");
+    assert(history.status == 2 && history.fine == 4);
+    ds.records = nullptr;
+}
+
 static void checkDeviceMenus(DataStore& ds) {
     assert(run(ds, 5, "1\n").find("当前没有设备数据") != string::npos);
     reset(ds);
@@ -81,6 +134,7 @@ static void checkDeviceMenus(DataStore& ds) {
 int main() {
     DataStore ds = {};
     checkDeviceMenus(ds);
+    checkReservation(ds);
     reset(ds);
     // TC-020 至 TC-024
     run(ds, 2, "EQ014\n频谱分析仪\n电子测量\nTektronix RSA306\n9800\nA304\n\n");
@@ -118,12 +172,14 @@ int main() {
 
     // TC-028 至 TC-032，另测台账与借用记录不一致
     reset(ds);
-    for (string id : {"EQ003", "EQ006", "EQ008"}) {
-        assert(run(ds, 3, id + "\ny\n").find("仅闲置") != string::npos);
-    }
+    assert(run(ds, 3, "EQ003\ny\n").find("借出") != string::npos);
+    assert(run(ds, 3, "EQ006\ny\n").find("维护") != string::npos);
+    assert(run(ds, 3, "EQ008\ny\n").find("已预留") != string::npos);
     assert(run(ds, 3, "EQ999\n").find("未找到") != string::npos);
     assert(run(ds, 3, "EQ002\nn\n").find("取消") != string::npos);
-    BorrowRecord record = {"EQ002", 0, nullptr};
+    BorrowRecord record = {};
+    record.deviceId = "EQ002";
+    record.status = 0;
     ds.records = &record;
     assert(run(ds, 3, "EQ002\ny\n").find("借用中") != string::npos);
     assert(!ds.dirty && clearedId.empty() && countDevices(ds) == 13);

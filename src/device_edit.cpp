@@ -83,11 +83,22 @@ static Device* chooseDevice(DataStore& ds) {
     return p;
 }
 
+static string deviceStateText(int status) {
+    switch (status) {
+        case IDLE: return "闲置";
+        case BORROWED: return "借出";
+        case MAINTENANCE: return "维护";
+        case RESERVED: return "已预留";
+        default: return "未知";
+    }
+}
+
 void deleteDevice(DataStore& ds) {
     Device* p = chooseDevice(ds);
     if (p == nullptr) return;
     if (p->status != IDLE) {
-        cout << "仅闲置设备可删除。\n";
+        cout << p->id << " 当前状态为“" << deviceStateText(p->status)
+             << "”，仅闲置设备可删除。\n";
         return;
     }
     // 即使台账显示闲置，也不能误删有活动记录的设备。
@@ -165,13 +176,9 @@ void modifyDevice(DataStore& ds) {
         ds.dirty = true;
         ostringstream price;
         price << fixed << setprecision(2) << p->price;
-        string state = "未知";
-        if (p->status == IDLE) state = "闲置";
-        if (p->status == MAINTENANCE) state = "维护";
-        if (p->status == BORROWED) state = "借出";
-        if (p->status == RESERVED) state = "已预留";
         cout << "修改成功：" << p->id << " | " << p->name << " | "
              << p->category << " | " << p->model << " | " << price.str()
-             << " | " << p->location << " | " << state << " | " << p->remark << '\n';
+             << " | " << p->location << " | " << deviceStateText(p->status)
+             << " | " << p->remark << '\n';
     }
 }
