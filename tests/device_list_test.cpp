@@ -31,7 +31,12 @@ int main() {
     assert(!deviceIdExists(ds, "EQ999"));
     assert(!ds.dirty);  // 追加操作也用于加载，由新增菜单负责标记修改
 
-    delete second;
-    delete first;
-    std::cout << "D-01 to D-04 OK\n";
+    assert(!removeDevice(ds, "EQ999"));
+    assert(!ds.dirty);
+    assert(removeDevice(ds, "EQ001"));
+    assert(ds.devices == second && ds.dirty);
+    assert(removeDevice(ds, "EQ002"));
+    assert(ds.devices == nullptr);
+    assert(!removeDevice(ds, "EQ002"));
+    std::cout << "D-01 to D-04 and D-14 OK\n";
 }
