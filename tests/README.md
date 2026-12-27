@@ -4,6 +4,17 @@
 
 在已配置 g++ 的 PowerShell 中运行 `.\tests\run_device_tests.ps1` 可依次编译和执行四组检查，失败时会停在对应测试。脚本优先使用 `src/common.h`，缺失时使用 `tests/support/common.h`。测试程序位于临时目录，运行结束后清理。详见[第 5 天回归记录](../docs/tests/device-day5.md)。
 
+## 交互演示（菜单 1～5）
+
+在仓库根目录用 MinGW 编译。演示采用内存中的 13 台设备和测试用的链表、预约接口，适合复现查询、增删改和排序。每次启动恢复样例，退出不写入文件。
+
+```powershell
+g++ -std=c++11 -Wall -Wextra -Itests/support src/device.cpp src/device_edit.cpp tests/support/device_list_reference.cpp tests/device_demo.cpp -o ../device_demo.exe
+../device_demo.exe
+```
+
+使用组员的公共头文件时，将 `-Itests/support` 替换为该头文件所在目录的 `-I` 参数。演示和各项测试都有独立入口，请勿同时链接多个 main，或同时链接预约模拟接口和正式预约实现。
+
 ## 查询菜单
 
 ```powershell

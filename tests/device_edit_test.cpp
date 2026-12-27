@@ -4,17 +4,7 @@
 #include <sstream>
 using namespace std;
 
-// 借用模块尚未接入。记录查找和候补清理只模拟本组测试需要的行为。
-static string clearedId;
-BorrowRecord* findActiveRecord(DataStore& ds, const string& id) {
-    for (BorrowRecord* r = ds.records; r; r = r->next) {
-        if (r->deviceId == id && r->status == 0) return r;
-    }
-    return nullptr;
-}
-void removeWaitByDevice(DataStore&, const string& id) {
-    clearedId = id;
-}
+#include "support/device_borrow_stub.h"
 
 static string run(DataStore& ds, int menu, const string& keys) {
     istringstream input(keys);
